@@ -1252,6 +1252,23 @@ function createGlowSprite(){
   const tex=new THREE.CanvasTexture(sc);tex.needsUpdate=true;return tex;
 }
 
+// Shared cinematic entrance: disperse, drift, spiral assembly, settle.
+const CLOUD_ENTRANCE_MS=3200;
+const clamp01=v=>Math.max(0,Math.min(1,v));
+const cloudSmooth=v=>{v=clamp01(v);return v*v*(3-2*v)};
+function cloudEntrance(elapsed,seed,x,y,z,sx,sy,sz,out){
+  const delay=seed*540, p=clamp01((elapsed-420-delay)/(CLOUD_ENTRANCE_MS-420-540));
+  const q=cloudSmooth(p), remain=1-q;
+  const angle=remain*(1.3+seed*1.8)*Math.sin(Math.PI*p);
+  const cs=Math.cos(angle),sn=Math.sin(angle);
+  const drift=remain*Math.sin(elapsed*.0018+seed*29)*.65;
+  const ax=sx*remain,az=sz*remain;
+  out[0]=x*q+ax*cs-az*sn+drift;
+  out[1]=y*q+sy*remain+Math.sin(elapsed*.0013+seed*17)*remain*.45;
+  out[2]=z*q+ax*sn+az*cs;
+  return q;
+}
+
 function initHealthThree(){
   if(engine||typeof THREE==='undefined') return;
   let renderer;
@@ -1501,6 +1518,8 @@ function initHealthThree(){
   }
 
   let currentMotif='chiangrai', morphProgress=0, camHook=1.0, targetRootX=5.0, curRootX=5.0;
+  let cloudStart=0, entranceSerial=0;
+  const scatter=new Float32Array(COUNT*3), cloudOut=[0,0,0];
 
   function transitionTo(s,motif){
     currentMotif=motif;
@@ -1515,16 +1534,23 @@ function initHealthThree(){
     else buildDigitalAI(hex);
 
     if(motion){
+      const rand=rnd(9127+(++entranceSerial)*71);
+      cloudStart=performance.now();
       for(let i=0;i<COUNT;i++){
-        curPos[i*3]*=1.12;
-        curPos[i*3+1]+=((i%2?1:-1)*.35);
-        curPos[i*3+2]+=Math.sin(metaA[i])*1.35;
+        const k=i*3,a=rand()*TAU,f=Math.acos(2*rand()-1),rad=2.5+Math.cbrt(rand())*9;
+        scatter[k]=Math.cos(a)*Math.sin(f)*rad;
+        scatter[k+1]=Math.cos(f)*rad*.66;
+        scatter[k+2]=Math.sin(a)*Math.sin(f)*rad*.8;
       }
+      curPos.set(scatter);curCol.set(tgtCol);
+      geo.attributes.position.needsUpdate=true;geo.attributes.color.needsUpdate=true;
+      accentGroup.visible=false;
+      curRootX=targetRootX;
       morphProgress=0; camHook=1.0;
     }else{
       curPos.set(tgtPos); curCol.set(tgtCol);
       geo.attributes.position.needsUpdate=true; geo.attributes.color.needsUpdate=true;
-      curRootX=targetRootX; camHook=0; morphProgress=1;
+      curRootX=targetRootX; camHook=0; morphProgress=1; accentGroup.visible=true;
     }
   }
 
@@ -1535,7 +1561,7 @@ function initHealthThree(){
     const t=motion?now*.001:1.6;
     if(motion){
       camHook=Math.max(0,camHook-dt*.78);
-      morphProgress=Math.min(1,morphProgress+dt*1.05);
+      morphProgress=clamp01((now-cloudStart)/CLOUD_ENTRANCE_MS);
     }else{camHook=0;morphProgress=1}
 
     const ease=camHook*camHook*camHook;
@@ -1553,7 +1579,7 @@ function initHealthThree(){
     else{root.rotation.y=t*.13;root.rotation.x=.12+Math.sin(t*.18)*.05}
 
     if(motion){
-      const ls=Math.min(1,dt*3.8), swirl=Math.max(0,1-morphProgress)*1.4;
+      const elapsed=Math.max(0,now-cloudStart); accentGroup.visible=morphProgress>.86;
       for(let i=0;i<COUNT;i++){
         const ix=i*3,iy=ix+1,iz=ix+2;
         let tx=tgtPos[ix],ty=tgtPos[iy],tz=tgtPos[iz];
@@ -1563,16 +1589,10 @@ function initHealthThree(){
         }else if(flag===4){
           ty+=Math.sin(t*3.2+tx*1.1)*.12;
         }
-        if(swirl>0.01){
-          const sa=swirl*.65, cs=Math.cos(sa), sn=Math.sin(sa);
-          const nx=tx*cs-tz*sn, nz=tx*sn+tz*cs; tx=nx; tz=nz;
-        }
-        curPos[ix]+=(tx-curPos[ix])*ls;
-        curPos[iy]+=(ty-curPos[iy])*ls;
-        curPos[iz]+=(tz-curPos[iz])*ls;
-        curCol[ix]+=(tgtCol[ix]-curCol[ix])*ls;
-        curCol[iy]+=(tgtCol[iy]-curCol[iy])*ls;
-        curCol[iz]+=(tgtCol[iz]-curCol[iz])*ls;
+        if(morphProgress<1){
+          cloudEntrance(elapsed,metaA[i]/TAU,tx,ty,tz,scatter[ix],scatter[iy],scatter[iz],cloudOut);
+          curPos[ix]=cloudOut[0];curPos[iy]=cloudOut[1];curPos[iz]=cloudOut[2];
+        }else{curPos[ix]=tx;curPos[iy]=ty;curPos[iz]=tz;}
       }
       geo.attributes.position.needsUpdate=true;
       geo.attributes.color.needsUpdate=true;
@@ -1599,10 +1619,10 @@ function initHealthThree(){
 function initCPUCloud(){
   const cv=document.createElement('canvas');cv.width=W;cv.height=H;cv.style.cssText='width:100%;height:100%;display:block';const cx=cv.getContext('2d');if(!cx)return;
   const host=$('#webgl');host.style.display='block';host.replaceChildren(cv);
-  let motif='chiangrai',hex=COLORS.mint,solo=true,points=[],last=0;
+  let motif='chiangrai',hex=COLORS.mint,solo=true,points=[],last=0,cloudStart=0,serial=0;const cloudOut=[0,0,0];
   function build(s,m){
     motif=m;hex=COLORS[s.accent]||COLORS.mint;solo=['cover','chapter','quote','final'].includes(s.layout);
-    const r=rnd(831),p=[];for(let i=0;i<6800;i++){let x=0,y=0,z=0,a=r()*TAU,t=r(),rad=0,u=i/6800,g=false;
+    const r=rnd(831),sr=rnd(9127+(++serial)*71),p=[];for(let i=0;i<6800;i++){let x=0,y=0,z=0,a=r()*TAU,t=r(),rad=0,u=i/6800,g=false;
     if(m==='chiangrai'){
       if(u<.24){let k=Math.floor(t*3),w=2.9-k*.6,b=r()*2-1,side=Math.floor(r()*4);x=side<2?b*w:(side===2?w:-w);z=side>=2?b*w:(side===0?w:-w);y=-3.35+k*.72+r()*.68;}
       else if(u<.55){rad=1.75*Math.pow(1-t*.72,.68)+Math.sin(t*Math.PI)*.22;x=Math.cos(a)*rad;z=Math.sin(a)*rad;y=-1.2+t*2.6;g=true;}
@@ -1612,10 +1632,13 @@ function initCPUCloud(){
     else if(m==='database'){let k=Math.floor(t*4);rad=u<.72?2.85+(r()-.5)*.15:4.35;x=Math.cos(a)*rad;z=Math.sin(a)*rad;y=u<.72?-2.4+k*1.55+r()*.85:Math.sin(a)*1.2;g=u>.72;}
     else if(m==='network'){let k=Math.floor(r()*18);a=k*TAU/18;rad=2.4+k%3*1.35;if(u<.25){a=r()*TAU;let f=Math.acos(2*t-1);x=Math.sin(f)*Math.cos(a)*1.15;y=Math.cos(f)*1.15;z=Math.sin(f)*Math.sin(a)*1.15;g=true;}else{x=Math.cos(a)*rad*t;z=Math.sin(a)*rad*t;y=-.4-1.8*t+Math.sin(t*Math.PI)*2.8;}}
     else{if(u<.55){let f=Math.acos(2*t-1);x=Math.sin(f)*Math.cos(a)*2.75;y=Math.cos(f)*2.75;z=Math.sin(f)*Math.sin(a)*2.75;}else{let k=Math.floor(r()*3),b=(r()-.5)*6.8,h=(r()<.5?-1:1)*3.4,j=(r()<.5?-1:1)*3.4;[x,y,z]=k===0?[b,h,j]:k===1?[h,b,j]:[h,j,b];g=true;}}
-    p.push([x,y,z,g,r()]);}points=p;last=0;
+    const b=r(),sa=sr()*TAU,sf=Math.acos(2*sr()-1),sd=2.5+Math.cbrt(sr())*9;
+    p.push([x,y,z,g,b,Math.cos(sa)*Math.sin(sf)*sd,Math.cos(sf)*sd*.66,Math.sin(sa)*Math.sin(sf)*sd*.8,sr()]);}points=p;last=0;cloudStart=performance.now();
   }
   function paint(now){if(motion&&now-last<33)return;last=now;cx.clearRect(0,0,W,H);const a=motion?now*.00013:.45,cs=Math.cos(a),sn=Math.sin(a),ox=solo?1190:1100,oy=450;
-    cx.globalCompositeOperation='lighter';for(const [x,y,z,g,b] of points){let xx=x*cs-z*sn,zz=x*sn+z*cs;let scale=125/(1+zz*.045);let px=ox+xx*scale,py=oy-y*scale+zz*12;cx.globalAlpha=.22+b*.55;cx.fillStyle=g?'#ffd84d':hex;let sz=1.1+b*1.9;cx.fillRect(px,py,sz,sz);}cx.globalAlpha=1;cx.globalCompositeOperation='source-over';}
+    cx.globalCompositeOperation='lighter';for(const [tx,ty,tz,g,b,sx,sy,sz,seed] of points){let x=tx,y=ty,z=tz;
+    if(motion&&now-cloudStart<CLOUD_ENTRANCE_MS){cloudEntrance(Math.max(0,now-cloudStart),seed,tx,ty,tz,sx,sy,sz,cloudOut);[x,y,z]=cloudOut;}
+    let xx=x*cs-z*sn,zz=x*sn+z*cs;let scale=125/(1+zz*.045);let px=ox+xx*scale,py=oy-y*scale+zz*12;cx.globalAlpha=.22+b*.55;cx.fillStyle=g?'#ffd84d':hex;let dotSize=1.1+b*1.9;cx.fillRect(px,py,dotSize,dotSize);}cx.globalAlpha=1;cx.globalCompositeOperation='source-over';}
   engine={transitionTo:build,render:paint};$('#engineStatus').textContent='CPU projected 3D Cloud • 6,800 particles (WebGL fallback)';
 }
 
