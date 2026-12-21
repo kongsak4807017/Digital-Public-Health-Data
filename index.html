@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#040d08">
 <title>ระบบบริหารจัดการข้อมูลสุขภาพ และระบบข้อมูลสุขภาพดิจิทัล | เชียงราย Cinematic</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="./assets/three.min.js?v=r128"></script>
 <style>
 :root{
   color-scheme:dark;
@@ -1048,7 +1048,7 @@ function render(n,updateHash=true,startRevealed=false){
   applyReveal(false,startRevealed&&!revealAll);
   document.title=`${z(idx+1)} | ${plain(s.title)} — ระบบข้อมูลสุขภาพดิจิทัล`;
   if(updateHash){try{history.replaceState(null,'','#'+(idx+1))}catch(e){}}
-  if(engine) engine.transitionTo(s,getMotif(s));
+  if(engine){ engine.transitionTo(s,getMotif(s)); if(!motion) engine.render(performance.now()); }
   if(activeOverlay==='notes') updateNotes();
   if(activeOverlay==='overview') updateIndex();
   drawBg(performance.now());
@@ -1096,7 +1096,7 @@ function toggleMotion(){
   motion=!motion;
   document.body.classList.toggle('reduced',!motion);
   $('#motionbtn').textContent=motion?'FX ON':'FX LOW';
-  if(engine) engine.render(performance.now());
+  if(engine){ engine.transitionTo(SLIDES[idx],getMotif(SLIDES[idx])); engine.render(performance.now()); }
   drawBg(performance.now());
 }
 document.body.classList.toggle('reduced',!motion);
